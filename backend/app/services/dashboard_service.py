@@ -75,6 +75,7 @@ def _fetch_rows(db: Session, sheet_id: Optional[int] = None) -> list[dict]:
         WeldingRecord.heat_treatment_ap,
         WeldingRecord.document_id,  # 末位：供按表过滤/溯源
         WeldingRecord.spec,
+        WeldingRecord.entrust_no,
     ]
     q = db.query(*cols)
     if sheet_id is not None:
@@ -108,6 +109,7 @@ def _fetch_rows(db: Session, sheet_id: Optional[int] = None) -> list[dict]:
                 "heat_treatment_ap": clean_str(r[19]),
                 "doc_id": r[20],
                 "spec": clean_str(r[21]),
+                "entrust_no": clean_str(r[22]),
             }
         )
     return rows
@@ -276,6 +278,8 @@ def _compute(rows: list[dict]) -> dict:
             if _contains_ng(r["ndt_result_1"]) or _contains_ng(r["ndt_result_2"]) or _contains_ng(r["ndt_result_3"])
         )
         specs = list(dict.fromkeys(r["spec"] for r in grp if r.get("spec")))
+        film_approved = sum(1 for r in grp if r["film_status"] == "已审")
+        entrusted_count = sum(1 for r in grp if r.get("entrust_no"))
         pipelines.append(
             {
                 "pipeline_no": pno,
@@ -288,6 +292,8 @@ def _compute(rows: list[dict]) -> dict:
                 "ndt_completion_rate": ncr,
                 "ndt_failed": ndt_failed,
                 "spec": " / ".join(specs),
+                "film_approved": film_approved,
+                "entrusted_count": entrusted_count,
             }
         )
     pipelines.sort(key=lambda x: x["total_joints"], reverse=True)
@@ -698,6 +704,7 @@ def get_pipeline_detail(db: Session, pipeline_no: str, sheet_id: Optional[int] =
         if value is not None
     ]
     specs = list(dict.fromkeys(r["spec"] for r in grp if r.get("spec")))
+    entrusted_count = sum(1 for r in grp if r.get("entrust_no"))
     return {
         "pipeline_no": pipeline_no,
         "total_joints": tj,
@@ -712,6 +719,7 @@ def get_pipeline_detail(db: Session, pipeline_no: str, sheet_id: Optional[int] =
         "spec": " / ".join(specs),
         "film_total": film_total,
         "film_approved": film_approved,
+        "entrusted_count": entrusted_count,
         "audit_issue": "\n".join(item["issue"] for item in audit_issues),
         "audit_issues": audit_issues,
         "last_welding_date": max(weld_dates).isoformat() if weld_dates else None,
@@ -730,7 +738,7 @@ def get_dashboard_payload(db: Session, sheet_id: Optional[int] = None) -> dict:
     }
 
 
-EXPORT_HEADERS = ["管线号", "焊口总数", "已焊", "未焊", "应探", "已探", "未探", "比例"]
+EXPORT_HEADERS = ["管线号", "焊口总数", "已焊", "未焊", "应探", "已探", "未探", "比例", "已审核道数", "委托"]
 
 
 def _pipeline_export_rows(pipelines: list[dict], only_required: bool = False) -> list[list]:
@@ -745,6 +753,8 @@ def _pipeline_export_rows(pipelines: list[dict], only_required: bool = False) ->
         cndt = int(p.get("completed_ndt") or 0)
         undt = req - cndt
         ratio = float(p.get("ndt_ratio") or 0.0)
+        film_approved = int(p.get("film_approved") or 0)
+        entrusted = int(p.get("entrusted_count") or 0)
         rows.append([
             str(p.get("pipeline_no") or ""),
             tj,
@@ -754,6 +764,8 @@ def _pipeline_export_rows(pipelines: list[dict], only_required: bool = False) ->
             cndt,
             undt,
             round(ratio, 4),
+            film_approved,
+            entrusted,
         ])
     return rows
 
@@ -779,7 +791,8 @@ def export_pipelines_csv(
 def _build_xlsx_sheet_xml(headers: list[str], rows: list[list]) -> str:
     from xml.sax.saxutils import escape
 
-    col_letters = ["A", "B", "C", "D", "E", "F", "G", "H"]
+    col_letters = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"]
+    last_col = col_letters[len(headers) - 1]
     xml_rows = []
 
     # Header row (row 1, style s="1")
@@ -808,16 +821,18 @@ def _build_xlsx_sheet_xml(headers: list[str], rows: list[list]) -> str:
     return (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-        f'<dimension ref="A1:H{last_row}"/>'
+        f'<dimension ref="A1:{last_col}{last_row}"/>'
         '<sheetViews><sheetView workbookViewId="0">'
         '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>'
         '</sheetView></sheetViews>'
         '<cols>'
         '<col min="1" max="1" width="22" customWidth="1"/>'
         '<col min="2" max="8" width="12" customWidth="1"/>'
+        '<col min="9" max="9" width="14" customWidth="1"/>'
+        '<col min="10" max="10" width="12" customWidth="1"/>'
         '</cols>'
         f'<sheetData>{"".join(xml_rows)}</sheetData>'
-        f'<autoFilter ref="A1:H{last_row}"/>'
+        f'<autoFilter ref="A1:{last_col}{last_row}"/>'
         '</worksheet>'
     )
 

@@ -32,6 +32,8 @@ class PipelineStats(BaseModel):
     ndt_completion_rate: float
     ndt_failed: int
     spec: str = ""
+    film_approved: int = 0
+    entrusted_count: int = 0
 
 
 class PipelineDetail(BaseModel):
@@ -48,6 +50,7 @@ class PipelineDetail(BaseModel):
     spec: str = ""
     film_total: int
     film_approved: int
+    entrusted_count: int = 0
     audit_issue: str = ""
     audit_issues: List[dict] = Field(default_factory=list)
     last_welding_date: Optional[str] = None
