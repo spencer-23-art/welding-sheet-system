@@ -210,33 +210,31 @@
     return response
   }
 
-  function PatchedWebSocket(url, protocols) {
-    let targetUrl = url
-    try {
-      const parsed = new URL(url, window.location.origin)
-      if (parsed.pathname === '/ws/dashboard') {
-        if (activeScreenId && !parsed.searchParams.has('sheet_id')) {
-          parsed.searchParams.set('sheet_id', activeScreenId)
+  class PatchedWebSocket extends NativeWebSocket {
+    constructor(url, protocols) {
+      let targetUrl = url
+      try {
+        const parsed = new URL(url, window.location.origin)
+        if (parsed.pathname === '/ws/dashboard') {
+          if (activeScreenId && !parsed.searchParams.has('sheet_id')) {
+            parsed.searchParams.set('sheet_id', activeScreenId)
+          }
+          const tok = getToken()
+          if (tok && !parsed.searchParams.has('token')) {
+            parsed.searchParams.set('token', tok)
+          }
+          targetUrl = parsed.toString()
         }
-        const tok = getToken()
-        if (tok && !parsed.searchParams.has('token')) {
-          parsed.searchParams.set('token', tok)
-        }
-        targetUrl = parsed.toString()
+      } catch {
+        // keep raw url
       }
-    } catch {
-      // keep raw url
+      if (protocols !== undefined) {
+        super(targetUrl, protocols)
+      } else {
+        super(targetUrl)
+      }
     }
-    return protocols !== undefined
-      ? new NativeWebSocket(targetUrl, protocols)
-      : new NativeWebSocket(targetUrl)
   }
-  PatchedWebSocket.prototype = NativeWebSocket.prototype
-  Object.setPrototypeOf(PatchedWebSocket, NativeWebSocket)
-  PatchedWebSocket.CONNECTING = NativeWebSocket.CONNECTING
-  PatchedWebSocket.OPEN = NativeWebSocket.OPEN
-  PatchedWebSocket.CLOSING = NativeWebSocket.CLOSING
-  PatchedWebSocket.CLOSED = NativeWebSocket.CLOSED
   window.WebSocket = PatchedWebSocket
 
   function switchScreen(screenId, options = {}) {
@@ -777,8 +775,8 @@
       /* 设置弹框增强与用户管理页签 */
       .modal-container.shell-enhanced {
         width: 760px !important;
-        max-width: 94vw !important;
-        max-height: 88vh !important;
+        max-width: calc(100% - 80px) !important;
+        max-height: 920px !important;
         display: flex !important;
         flex-direction: column !important;
       }
@@ -1818,8 +1816,9 @@
       ensureHeaderControls()
       ensureBlankScreenCta()
       enhanceSettingsModal()
-    } catch {
-      // ignore transient network errors
+      if (shellState.drawerOpen) renderDrawerContent()
+    } catch (err) {
+      console.error('[screen-auth-shell] hydrate failed:', err)
     }
   }
 
