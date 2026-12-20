@@ -586,6 +586,32 @@ function syncSheetTitle() {
     btn.setAttribute('download', '')
     btn.title = '导出管线综合监控数据（Excel .xlsx 格式）'
     btn.textContent = '⬇ 导出 Excel'
+    btn.addEventListener('click', async (event) => {
+      event.preventDefault()
+      if (btn.dataset.exporting === '1') return
+      btn.dataset.exporting = '1'
+      const origText = btn.textContent
+      btn.textContent = '导出中...'
+      try {
+        const res = await fetch('/api/pipelines/export')
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        const blob = await res.blob()
+        const url = URL.createObjectURL(blob)
+        const a = document.createElement('a')
+        const today = new Date().toISOString().slice(0, 10)
+        a.href = url
+        a.download = `pipeline_monitor_${today}.xlsx`
+        document.body.appendChild(a)
+        a.click()
+        a.remove()
+        URL.revokeObjectURL(url)
+      } catch (err) {
+        alert(`导出失败：${err instanceof Error ? err.message : '网络错误'}`)
+      } finally {
+        btn.dataset.exporting = '0'
+        btn.textContent = origText
+      }
+    })
     header.appendChild(btn)
   }
 

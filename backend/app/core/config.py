@@ -12,11 +12,11 @@ class Settings(BaseSettings):
 
     JWT_SECRET: str = "dev-secret-change-me-please-change-in-prod-32b+"
     JWT_ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
-    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 30
 
     SUPERADMIN_USERNAME: str = "admin"
-    SUPERADMIN_PASSWORD: str = "Admin@123456"
+    SUPERADMIN_PASSWORD: str = "admin123"
     SUPERADMIN_EMAIL: str = "admin@example.com"
 
     CORS_ORIGINS: list[str] = ["*"]

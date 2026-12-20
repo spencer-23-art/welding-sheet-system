@@ -58,6 +58,8 @@ class User(Base):
     assigned_projects = Column(JSON, nullable=True)
     # 行权限：该用户可访问的装置区代号列表（如 ["LC", "HT"]）；NULL/空=不限制装置区
     assigned_zones = Column(JSON, nullable=True)
+    # 大屏权限：普通用户允许访问的大屏 Document.id 列表（如 [3, 4]）；超级管理员忽略此限制
+    allowed_screens = Column(JSON, nullable=True)
 
     roles = relationship(
         "Role", secondary=user_roles, back_populates="users", lazy="selectin"

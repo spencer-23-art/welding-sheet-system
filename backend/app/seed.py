@@ -61,6 +61,13 @@ def init_db() -> None:
     # create_all only creates missing tables; keep existing deployments
     # compatible when a Tencent-sheet field is added later.
     inspector = inspect(engine)
+    if "users" in inspector.get_table_names():
+        user_columns = {column["name"] for column in inspector.get_columns("users")}
+        with engine.begin() as connection:
+            if "allowed_screens" not in user_columns:
+                connection.execute(
+                    text("ALTER TABLE users ADD COLUMN allowed_screens JSON")
+                )
     if "welding_records" in inspector.get_table_names():
         columns = {column["name"] for column in inspector.get_columns("welding_records")}
         with engine.begin() as connection:
@@ -184,7 +191,7 @@ def seed(db: Session) -> None:
     # 结构化焊接库（与大屏同源，数据由迁移脚本 / Excel 导入填充）
     if (
         db.query(Document)
-        .filter(Document.name == "尿素信华焊接数据库", Document.owner_id == admin.id)
+        .filter(Document.doc_type == "welding_db", Document.is_deleted.is_(False))
         .first()
         is None
     ):

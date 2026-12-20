@@ -37,15 +37,15 @@ def is_token_expired(cfg: dict) -> bool:
     return not bool(cfg.get("access_token"))
 
 
-def get_state(db) -> dict:
-    return tc.get_poll_state(db)
+def get_state(db, screen_id: int | None = None) -> dict:
+    return tc.get_poll_state(db, screen_id=screen_id)
 
 
-def _save_state(db, patch: dict) -> dict:
+def _save_state(db, patch: dict, screen_id: int | None = None) -> dict:
     """Merge state so an error never accidentally drops the sync cursor."""
-    state = tc.get_poll_state(db)
+    state = tc.get_poll_state(db, screen_id=screen_id)
     state.update(patch)
-    tc.set_poll_state(db, state)
+    tc.set_poll_state(db, state, screen_id=screen_id)
     return state
 
 
@@ -136,7 +136,7 @@ def _full_sync(
     result = td.sync_document(db, doc, values, full_snapshot=True)
     sheet_title = td.first_cell_text(values)
     if sheet_title:
-        tc.update_cfg(db, {"sheet_title": sheet_title})
+        tc.update_cfg(db, {"sheet_title": sheet_title}, screen_id=doc.id)
     cursor = client.build_incremental_cursor(
         book_id,
         values,
@@ -156,10 +156,28 @@ def _full_sync(
     return result, cursor
 
 
-async def _do_poll(trigger: str = "poll") -> dict:
-    """Perform one first/full or append-only sync and persist its state."""
+def _resolve_screen_doc(db, screen_id: int | None = None):
+    if screen_id is not None:
+        doc = db.get(Document, screen_id)
+        if doc and doc.doc_type == "welding_db" and not doc.is_deleted:
+            return doc
+        return None
+    return (
+        db.query(Document)
+        .filter(Document.doc_type == "welding_db", Document.is_deleted.is_(False))
+        .order_by(Document.id.asc())
+        .first()
+    )
+
+
+def _do_poll_sync(trigger: str = "poll", screen_id: int | None = None) -> dict:
+    """Perform one first/full or append-only sync in a worker thread."""
     with SessionLocal() as db:
-        cfg = tc.get_cfg(db)
+        doc = _resolve_screen_doc(db, screen_id)
+        if not doc:
+            return {"error": "welding_db document not found"}
+
+        cfg = tc.get_cfg(db, screen_id=doc.id)
         book_id = cfg.get("book_id") or cfg.get("default_book_id")
         if not book_id or not cfg.get("access_token"):
             return {"skipped": True, "reason": "book_id or access_token is not configured"}
@@ -170,13 +188,8 @@ async def _do_poll(trigger: str = "poll") -> dict:
                 "local_time": datetime.now(CHINA_TIMEZONE).isoformat(timespec="minutes"),
             }
 
-        doc = db.query(Document).filter_by(doc_type="welding_db").first()
-        if not doc:
-            _save_state(db, {"last_run": _now(), "last_error": "welding_db document not found"})
-            return {"error": "welding_db document not found"}
-
         client = td.TencentDocsClient(cfg)
-        state = tc.get_poll_state(db)
+        state = tc.get_poll_state(db, screen_id=doc.id)
         try:
             if _full_reconcile_due(cfg, state):
                 result, cursor = _full_sync(
@@ -197,6 +210,7 @@ async def _do_poll(trigger: str = "poll") -> dict:
                         "incremental_cursor": cursor,
                         "last_trigger": trigger,
                     },
+                    screen_id=doc.id,
                 )
                 return result
 
@@ -226,6 +240,7 @@ async def _do_poll(trigger: str = "poll") -> dict:
                         "incremental_cursor": cursor,
                         "last_trigger": trigger,
                     },
+                    screen_id=doc.id,
                 )
                 return result
 
@@ -256,33 +271,66 @@ async def _do_poll(trigger: str = "poll") -> dict:
             }
             if detail.get("modification_scan"):
                 state_patch["last_modify_scan"] = _now()
-            _save_state(db, state_patch)
+            _save_state(db, state_patch, screen_id=doc.id)
             return result
         except Exception as exc:
             message = f"sync failed: {exc}"
-            _save_state(db, {"last_run": _now(), "last_error": message, "last_trigger": trigger})
+            _save_state(
+                db,
+                {"last_run": _now(), "last_error": message, "last_trigger": trigger},
+                screen_id=doc.id,
+            )
             return {"error": message}
 
 
-async def run_once(trigger: str = "manual") -> dict:
+async def _do_poll(trigger: str = "poll", screen_id: int | None = None) -> dict:
+    return await asyncio.to_thread(_do_poll_sync, trigger, screen_id)
+
+
+async def run_once(trigger: str = "manual", screen_id: int | None = None) -> dict:
     """Run once, serialised with the background poll and webhook events."""
     async with _lock:
-        return await _do_poll(trigger)
+        return await _do_poll(trigger, screen_id=screen_id)
+
+
+def _list_poll_targets() -> tuple[list[int], int]:
+    enabled_ids: list[int] = []
+    min_interval = 5
+    with SessionLocal() as db:
+        docs = (
+            db.query(Document)
+            .filter(Document.doc_type == "welding_db", Document.is_deleted.is_(False))
+            .order_by(Document.id.asc())
+            .all()
+        )
+        intervals: list[int] = []
+        for doc in docs:
+            cfg = tc.get_cfg(db, screen_id=doc.id)
+            if bool(cfg.get("poll_enabled", False)) and (cfg.get("book_id") or cfg.get("default_book_id")) and cfg.get("access_token"):
+                enabled_ids.append(doc.id)
+                intervals.append(max(1, int(cfg.get("poll_interval_minutes", 5))))
+        if intervals:
+            min_interval = min(intervals)
+    return enabled_ids, min_interval
 
 
 async def _loop() -> None:
     global _running
+    # Delay initial poll briefly so HTTP server binds port 8000 without blocking.
+    try:
+        await asyncio.wait_for(_wake.wait(), timeout=3)
+    except asyncio.TimeoutError:
+        pass
+    _wake.clear()
     while _running:
         interval = 5
-        enabled = False
         try:
-            with SessionLocal() as db:
-                cfg = tc.get_cfg(db)
-                enabled = bool(cfg.get("poll_enabled", False))
-                interval = max(1, int(cfg.get("poll_interval_minutes", 5)))
-            if enabled:
+            enabled_ids, interval = await asyncio.to_thread(_list_poll_targets)
+            for sid in enabled_ids:
+                if not _running:
+                    break
                 async with _lock:
-                    await _do_poll("poll")
+                    await _do_poll("poll", screen_id=sid)
         except Exception:
             logger.exception("tencent poll loop error")
         try:

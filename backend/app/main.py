@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
-from app.routers import auth, documents, roles, sheets, users, dashboard, meta, tencent
+from app.routers import auth, documents, roles, screens, sheets, users, dashboard, meta, tencent
 from app.seed import init_db, seed
 from app.services import tencent_config, tencent_poller
 
@@ -56,6 +56,7 @@ app.include_router(roles.router)
 app.include_router(documents.router)
 app.include_router(sheets.router)
 app.include_router(dashboard.router)
+app.include_router(screens.router)
 app.include_router(meta.router)
 app.include_router(tencent.router)
 

@@ -11,7 +11,7 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
-from app.dependencies import get_current_user, user_permission_names
+from app.dependencies import get_current_user, is_superadmin, user_permission_names
 from app.models.rbac import User
 from app.schemas.user import (
     LoginRequest,
@@ -62,6 +62,8 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     db.refresh(user)
     out = UserOut.model_validate(user)
     out.permissions = sorted(user_permission_names(user))
+    out.is_superadmin = is_superadmin(user)
+    out.allowed_screens = [int(x) for x in (user.allowed_screens or [])]
     return out
 
 
@@ -103,4 +105,6 @@ def refresh(payload: TokenRefresh, db: Session = Depends(get_db)):
 def me(user: User = Depends(get_current_user)):
     out = UserOut.model_validate(user)
     out.permissions = sorted(user_permission_names(user))
+    out.is_superadmin = is_superadmin(user)
+    out.allowed_screens = [int(x) for x in (user.allowed_screens or [])]
     return out

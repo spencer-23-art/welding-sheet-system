@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>登录 - 心连心焊接质量与进度驾驶舱平台</title>
+    <link rel="stylesheet" href="/assets/login-page.css?v=1" />
+    <script defer src="/assets/login-page.js?v=1"></script>
+  </head>
+  <body>
+    <div class="login-shell">
+      <!-- 左侧：心连心品牌与 Logo 展示区 -->
+      <section class="brand-pane">
+        <div class="brand-grid"></div>
+        <div class="brand-glow brand-glow-cyan"></div>
+        <div class="brand-glow brand-glow-blue"></div>
+
+        <div class="brand-content">
+          <div class="logo-medallion">
+            <img
+              src="/assets/xlx-logo.png"
+              alt="河南心连心化学工业集团 Logo"
+              class="xlx-logo-img"
+            />
+          </div>
+
+          <div class="brand-accent-bar">
+            <span class="accent-red"></span>
+            <span class="accent-blue"></span>
+          </div>
+
+          <h1 class="brand-company">河南心连心化学工业集团</h1>
+          <h2 class="brand-title">焊接质量与进度驾驶舱联动平台</h2>
+          <p class="brand-subtitle">PRODUCTION WELDING QUALITY MONITOR SYSTEM</p>
+
+          <div class="brand-features">
+            <div class="feature-pill">
+              <span class="feature-dot"></span>
+              <span>多项目大屏集中监控</span>
+            </div>
+            <div class="feature-pill">
+              <span class="feature-dot"></span>
+              <span>腾讯文档实时联动</span>
+            </div>
+            <div class="feature-pill">
+              <span class="feature-dot"></span>
+              <span>精细化分级权限</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="brand-footer">
+          <span>HEART TO HEART · 智慧焊接与无损检测数字中心</span>
+        </div>
+      </section>
+
+      <!-- 右侧：登录表单区 -->
+      <section class="form-pane">
+        <div class="login-card">
+          <div class="card-corner tl"></div>
+          <div class="card-corner tr"></div>
+          <div class="card-corner bl"></div>
+          <div class="card-corner br"></div>
+
+          <div class="card-header">
+            <div class="card-badge">SYSTEM LOGIN</div>
+            <h2 class="card-title">账号登录</h2>
+            <p class="card-desc">请输入您的平台账号与密码以访问授权监控大屏</p>
+          </div>
+
+          <form id="login-form" class="login-form" autocomplete="on">
+            <div class="field-group">
+              <label for="login-account" class="field-label">账号</label>
+              <div class="field-input-wrap">
+                <svg class="field-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                  <circle cx="12" cy="7" r="4"></circle>
+                </svg>
+                <input
+                  id="login-account"
+                  name="account"
+                  type="text"
+                  class="field-input"
+                  placeholder="请输入用户名"
+                  autocomplete="username"
+                  autofocus
+                  required
+                />
+              </div>
+            </div>
+
+            <div class="field-group">
+              <label for="login-password" class="field-label">密码</label>
+              <div class="field-input-wrap">
+                <svg class="field-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                </svg>
+                <input
+                  id="login-password"
+                  name="password"
+                  type="password"
+                  class="field-input has-toggle"
+                  placeholder="请输入密码"
+                  autocomplete="current-password"
+                  required
+                />
+                <button
+                  type="button"
+                  id="toggle-password"
+                  class="pwd-toggle"
+                  aria-label="显示或隐藏密码"
+                  title="显示/隐藏密码"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                    <circle cx="12" cy="12" r="3"></circle>
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <div id="login-error" class="login-error" role="alert" hidden></div>
+
+            <button id="login-submit" type="submit" class="login-submit">
+              <span class="btn-text">登 录</span>
+              <span class="btn-spinner" hidden></span>
+            </button>
+          </form>
+
+          <div class="card-footnote">
+            <span class="status-dot"></span>
+            <span>仅限授权人员登录访问 · 如需权限请联系超级管理员</span>
+          </div>
+        </div>
+      </section>
+    </div>
+  </body>
+</html>

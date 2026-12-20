@@ -49,8 +49,46 @@ def _decrypt_access_token(token: str) -> str:
         return ""
 
 
-def get_cfg(db) -> dict:
-    row = db.query(SystemConfig).filter_by(key=CONFIG_KEY).first()
+def _cfg_key(screen_id: int | None = None) -> str:
+    return f"{CONFIG_KEY}:{int(screen_id)}" if screen_id is not None else CONFIG_KEY
+
+
+def _poll_key(screen_id: int | None = None) -> str:
+    return f"{POLL_STATE_KEY}:{int(screen_id)}" if screen_id is not None else POLL_STATE_KEY
+
+
+def _is_primary_screen(db, screen_id: int) -> bool:
+    from app.models.document import Document
+
+    first = (
+        db.query(Document.id)
+        .filter(Document.doc_type == "welding_db", Document.is_deleted.is_(False))
+        .order_by(Document.id.asc())
+        .first()
+    )
+    return bool(first and first[0] == int(screen_id))
+
+
+def _lazy_migrate_legacy_row(db, legacy_key: str, scoped_key: str, screen_id: int):
+    row = db.query(SystemConfig).filter_by(key=scoped_key).first()
+    if row is not None:
+        return row
+    if not _is_primary_screen(db, screen_id):
+        return None
+    legacy = db.query(SystemConfig).filter_by(key=legacy_key).first()
+    if legacy is None or not legacy.value:
+        return None
+    copied = SystemConfig(key=scoped_key, value=legacy.value)
+    db.add(copied)
+    db.commit()
+    return copied
+
+
+def get_cfg(db, screen_id: int | None = None) -> dict:
+    key = _cfg_key(screen_id)
+    row = db.query(SystemConfig).filter_by(key=key).first()
+    if row is None and screen_id is not None:
+        row = _lazy_migrate_legacy_row(db, CONFIG_KEY, key, screen_id)
     if not row or not row.value:
         return {}
     try:
@@ -62,10 +100,11 @@ def get_cfg(db) -> dict:
         return {}
 
 
-def save_cfg(db, data: dict) -> None:
-    row = db.query(SystemConfig).filter_by(key=CONFIG_KEY).first()
+def save_cfg(db, data: dict, screen_id: int | None = None) -> None:
+    key = _cfg_key(screen_id)
+    row = db.query(SystemConfig).filter_by(key=key).first()
     if row is None:
-        row = SystemConfig(key=CONFIG_KEY, value="")
+        row = SystemConfig(key=key, value="")
         db.add(row)
     stored = dict(data)
     if isinstance(stored.get("access_token"), str):
@@ -75,32 +114,46 @@ def save_cfg(db, data: dict) -> None:
 
 
 def migrate_access_token_encryption(db) -> bool:
-    """Encrypt a legacy plaintext token once during application startup."""
-    row = db.query(SystemConfig).filter_by(key=CONFIG_KEY).first()
-    if not row or not row.value:
-        return False
-    try:
-        stored = json.loads(row.value)
-    except (TypeError, ValueError):
-        return False
-    token = stored.get("access_token") if isinstance(stored, dict) else None
-    if not isinstance(token, str) or not token or token.startswith(_TOKEN_PREFIX):
-        return False
-    stored["access_token"] = _encrypt_access_token(token)
-    row.value = json.dumps(stored, ensure_ascii=False)
-    db.commit()
-    return True
+    """Encrypt legacy plaintext tokens once during application startup."""
+    rows = (
+        db.query(SystemConfig)
+        .filter(
+            (SystemConfig.key == CONFIG_KEY)
+            | (SystemConfig.key.like(f"{CONFIG_KEY}:%"))
+        )
+        .all()
+    )
+    changed = False
+    for row in rows:
+        if not row or not row.value:
+            continue
+        try:
+            stored = json.loads(row.value)
+        except (TypeError, ValueError):
+            continue
+        token = stored.get("access_token") if isinstance(stored, dict) else None
+        if not isinstance(token, str) or not token or token.startswith(_TOKEN_PREFIX):
+            continue
+        stored["access_token"] = _encrypt_access_token(token)
+        row.value = json.dumps(stored, ensure_ascii=False)
+        changed = True
+    if changed:
+        db.commit()
+    return changed
 
 
-def update_cfg(db, patch: dict) -> dict:
-    cfg = get_cfg(db)
+def update_cfg(db, patch: dict, screen_id: int | None = None) -> dict:
+    cfg = get_cfg(db, screen_id=screen_id)
     cfg.update(patch)
-    save_cfg(db, cfg)
+    save_cfg(db, cfg, screen_id=screen_id)
     return cfg
 
 
-def get_poll_state(db) -> dict:
-    row = db.query(SystemConfig).filter_by(key=POLL_STATE_KEY).first()
+def get_poll_state(db, screen_id: int | None = None) -> dict:
+    key = _poll_key(screen_id)
+    row = db.query(SystemConfig).filter_by(key=key).first()
+    if row is None and screen_id is not None:
+        row = _lazy_migrate_legacy_row(db, POLL_STATE_KEY, key, screen_id)
     if not row or not row.value:
         return {}
     try:
@@ -109,26 +162,34 @@ def get_poll_state(db) -> dict:
         return {}
 
 
-def set_poll_state(db, data: dict) -> None:
-    row = db.query(SystemConfig).filter_by(key=POLL_STATE_KEY).first()
+def set_poll_state(db, data: dict, screen_id: int | None = None) -> None:
+    key = _poll_key(screen_id)
+    row = db.query(SystemConfig).filter_by(key=key).first()
     if row is None:
-        row = SystemConfig(key=POLL_STATE_KEY, value="")
+        row = SystemConfig(key=key, value="")
         db.add(row)
     row.value = json.dumps(data, ensure_ascii=False)
     db.commit()
 
 
-def update_poll_state(db, patch: dict) -> dict:
+def update_poll_state(db, patch: dict, screen_id: int | None = None) -> dict:
     """Merge polling metadata without losing an existing incremental cursor."""
-    state = get_poll_state(db)
+    state = get_poll_state(db, screen_id=screen_id)
     state.update(patch)
-    set_poll_state(db, state)
+    set_poll_state(db, state, screen_id=screen_id)
     return state
 
 
-def clear_poll_state(db) -> None:
+def clear_poll_state(db, screen_id: int | None = None) -> None:
     """Reset the cursor after the configured source workbook changes."""
-    set_poll_state(db, {})
+    set_poll_state(db, {}, screen_id=screen_id)
+
+
+def delete_screen_config(db, screen_id: int) -> None:
+    """Remove persisted Tencent configuration and polling state for a deleted screen."""
+    keys = [_cfg_key(screen_id), _poll_key(screen_id)]
+    db.query(SystemConfig).filter(SystemConfig.key.in_(keys)).delete(synchronize_session=False)
+    db.commit()
 
 
 def _china_day(now: datetime | None = None) -> str:

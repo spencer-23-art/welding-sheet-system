@@ -280,6 +280,8 @@ def sync_document(
         .all()
     )
     previous_rows = len(existing_rows)
+    if full_snapshot and not records and previous_rows > 0:
+        raise RuntimeError("未解析到有效焊接记录（请检查腾讯文档访问令牌是否过期或表头格式），已保留现有缓存数据")
     existing = {
         record.source_row: record
         for record in existing_rows

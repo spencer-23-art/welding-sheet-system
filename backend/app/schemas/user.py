@@ -39,10 +39,12 @@ class UserBase(BaseModel):
     assigned_projects: Optional[List[str]] = None
     # 行权限：可访问的装置区代号列表（如 ["LC"]）
     assigned_zones: Optional[List[str]] = None
+    # 大屏权限：普通用户允许访问的大屏 Document.id 列表
+    allowed_screens: Optional[List[int]] = None
 
 
 class UserCreate(UserBase):
-    password: str = Field(..., min_length=6, max_length=128)
+    password: str = Field(..., min_length=4, max_length=128)
     role_names: List[str] = Field(default_factory=list)  # 管理员创建时指定角色
 
 
@@ -54,7 +56,8 @@ class UserUpdate(BaseModel):
     role_names: Optional[List[str]] = None
     assigned_projects: Optional[List[str]] = None
     assigned_zones: Optional[List[str]] = None
-    password: Optional[str] = Field(None, min_length=6, max_length=128)
+    allowed_screens: Optional[List[int]] = None
+    password: Optional[str] = Field(None, min_length=4, max_length=128)
 
 
 class RoleOut(BaseModel):
@@ -81,6 +84,8 @@ class UserOut(BaseModel):
     department_id: Optional[int] = None
     assigned_projects: Optional[List[str]] = None
     assigned_zones: Optional[List[str]] = None
+    allowed_screens: Optional[List[int]] = None
+    is_superadmin: bool = False
     is_active: bool
     created_at: datetime
     roles: List[RoleOut] = Field(default_factory=list)

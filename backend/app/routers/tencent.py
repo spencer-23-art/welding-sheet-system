@@ -7,11 +7,19 @@ from datetime import datetime
 from typing import Optional
 
 import jwt
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.dependencies import (
+    get_current_user,
+    is_superadmin,
+    require_superadmin,
+    resolve_authorized_screen_id,
+)
+from app.models.document import Document
+from app.models.rbac import User
 from app.services import tencent_config as tcfg
 from app.services import tencent_docs as td
 from app.services import tencent_poller as poller
@@ -79,14 +87,39 @@ class ConfigIn(BaseModel):
 
 
 @router.get("/config")
-def get_config(db: Session = Depends(get_db)):
-    cfg = tcfg.get_cfg(db)
+def get_config(
+    sheet_id: Optional[int] = Query(None),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    resolved_id = resolve_authorized_screen_id(db, user, sheet_id)
+    if resolved_id is None:
+        return {
+            "app_id": "",
+            "open_id": "",
+            "has_token": False,
+            "book_id": "",
+            "sheet_title": "",
+            "poll_enabled": False,
+            "poll_interval_minutes": 120,
+            "poll_start_hour": 7,
+            "poll_end_hour": 24,
+            "modify_poll_interval_minutes": 60,
+            "full_reconcile_hours": 24,
+            "full_reconcile_minutes": 0,
+            "webhook_ready": False,
+            "webhook_jwt_header": "Authorization",
+        }
+    cfg = tcfg.get_cfg(db, screen_id=resolved_id)
+    doc = db.get(Document, resolved_id)
+    sheet_title = cfg.get("sheet_title") or (doc.name if doc else "")
+    admin_view = is_superadmin(user)
     return {
-        "app_id": cfg.get("app_id"),
-        "open_id": cfg.get("open_id"),
+        "app_id": cfg.get("app_id") if admin_view else "",
+        "open_id": cfg.get("open_id") if admin_view else "",
         "has_token": bool(cfg.get("access_token")),
-        "book_id": cfg.get("book_id") or cfg.get("default_book_id"),
-        "sheet_title": cfg.get("sheet_title") or "",
+        "book_id": (cfg.get("book_id") or cfg.get("default_book_id")) if admin_view else "",
+        "sheet_title": sheet_title,
         "poll_enabled": bool(cfg.get("poll_enabled", False)),
         "poll_interval_minutes": int(cfg.get("poll_interval_minutes", 5)),
         "poll_start_hour": int(cfg.get("poll_start_hour", 7)),
@@ -102,9 +135,14 @@ def get_config(db: Session = Depends(get_db)):
 @router.put("/config")
 def put_config(
     body: ConfigIn,
+    sheet_id: Optional[int] = Query(None),
+    user: User = Depends(require_superadmin),
     db: Session = Depends(get_db),
 ):
-    cfg = tcfg.get_cfg(db)
+    resolved_id = resolve_authorized_screen_id(db, user, sheet_id)
+    if resolved_id is None:
+        raise HTTPException(404, "请先创建大屏")
+    cfg = tcfg.get_cfg(db, screen_id=resolved_id)
     previous_book_id = cfg.get("book_id") or cfg.get("default_book_id")
     if body.access_token is not None:
         cfg["access_token"] = body.access_token
@@ -133,9 +171,9 @@ def put_config(
         cfg["poll_start_hour"] = max(0, min(23, int(body.poll_start_hour)))
     if body.poll_end_hour is not None:
         cfg["poll_end_hour"] = max(0, min(24, int(body.poll_end_hour)))
-    tcfg.save_cfg(db, cfg)
+    tcfg.save_cfg(db, cfg, screen_id=resolved_id)
     if body.book_id is not None and body.book_id != previous_book_id:
-        tcfg.clear_poll_state(db)
+        tcfg.clear_poll_state(db, screen_id=resolved_id)
     return {
         "ok": True,
         "app_id_from_token": bool(claims.get("clt")),
@@ -160,14 +198,19 @@ def _range_start_row(cell_range: Optional[str]) -> int:
 @router.post("/sync")
 def sync(
     body: SyncIn,
+    sheet_id: Optional[int] = Query(None),
+    user: User = Depends(require_superadmin),
     db: Session = Depends(get_db),
 ):
-    cfg = tcfg.get_cfg(db)
+    resolved_id = resolve_authorized_screen_id(db, user, sheet_id)
+    if resolved_id is None:
+        raise HTTPException(404, "请先创建大屏")
+    cfg = tcfg.get_cfg(db, screen_id=resolved_id)
     if not cfg.get("access_token"):
         raise HTTPException(400, "Tencent Docs access token is not configured")
     client = td.TencentDocsClient(cfg)
     configured_book_id = cfg.get("book_id") or cfg.get("default_book_id")
-    state = tcfg.get_poll_state(db)
+    state = tcfg.get_poll_state(db, screen_id=resolved_id)
     # A cursor belongs to exactly one configured source workbook.  Reusing its
     # canonical IDs avoids two metadata requests on every manual full refresh.
     source_cursor = (
@@ -186,22 +229,27 @@ def sync(
         raise HTTPException(502, f"Tencent Docs read failed: {exc}") from exc
     if not values:
         raise HTTPException(502, "Tencent Docs returned no data")
-    from app.models.document import Document
 
-    doc = db.query(Document).filter_by(doc_type="welding_db").first()
-    if not doc:
-        raise HTTPException(404, "welding_db document not found")
+    doc = db.get(Document, resolved_id)
+    if not doc or doc.doc_type != "welding_db" or doc.is_deleted:
+        raise HTTPException(404, "大屏文档不存在")
     full_snapshot = not body.cell_range
-    result = td.sync_document(
-        db,
-        doc,
-        values,
-        full_snapshot=full_snapshot,
-        source_row_start=_range_start_row(body.cell_range),
-    )
+    try:
+        result = td.sync_document(
+            db,
+            doc,
+            values,
+            full_snapshot=full_snapshot,
+            source_row_start=_range_start_row(body.cell_range),
+        )
+    except Exception as exc:
+        raise HTTPException(502, f"同步解析失败: {exc}") from exc
     sheet_title = td.first_cell_text(values)
     if sheet_title:
-        tcfg.update_cfg(db, {"sheet_title": sheet_title})
+        tcfg.update_cfg(db, {"sheet_title": sheet_title}, screen_id=resolved_id)
+        if doc.name.startswith("空白大屏"):
+            doc.name = sheet_title[:80]
+            db.commit()
     # A normal full/manual sync also seeds or refreshes the append cursor.
     if not body.cell_range and body.book_id == configured_book_id:
         try:
@@ -225,6 +273,7 @@ def sync(
                     "incremental_cursor": cursor,
                     "last_trigger": "manual_full",
                 },
+                screen_id=resolved_id,
             )
         except Exception as exc:
             # The data has already been safely imported; the next poll can make
@@ -277,10 +326,36 @@ class PollSetIn(BaseModel):
 
 
 @router.get("/poll/status")
-def poll_status(db: Session = Depends(get_db)):
-    cfg = tcfg.get_cfg(db)
-    state = poller.get_state(db)
+def poll_status(
+    sheet_id: Optional[int] = Query(None),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    resolved_id = resolve_authorized_screen_id(db, user, sheet_id)
     api_usage = tcfg.get_api_usage(db)
+    if resolved_id is None:
+        return {
+            "enabled": False,
+            "interval_minutes": 120,
+            "start_hour": 7,
+            "end_hour": 24,
+            "modify_poll_interval_minutes": 60,
+            "full_reconcile_hours": 24,
+            "full_reconcile_minutes": 0,
+            "book_id": "",
+            "has_token": False,
+            "webhook_ready": False,
+            "today_api_calls": api_usage["count"],
+            "api_call_date": api_usage["date"],
+            "last_run": None,
+            "last_error": None,
+            "last_result": None,
+            "last_full_sync": None,
+            "last_modify_scan": None,
+            "incremental_cursor": None,
+        }
+    cfg = tcfg.get_cfg(db, screen_id=resolved_id)
+    state = poller.get_state(db, screen_id=resolved_id)
     cursor = state.get("incremental_cursor") or {}
     return {
         "enabled": bool(cfg.get("poll_enabled", False)),
@@ -290,7 +365,7 @@ def poll_status(db: Session = Depends(get_db)):
         "modify_poll_interval_minutes": int(cfg.get("modify_poll_interval_minutes", 60)),
         "full_reconcile_hours": int(cfg.get("full_reconcile_hours", 24)),
         "full_reconcile_minutes": int(cfg.get("full_reconcile_minutes", 0)),
-        "book_id": cfg.get("book_id") or cfg.get("default_book_id"),
+        "book_id": (cfg.get("book_id") or cfg.get("default_book_id")) if is_superadmin(user) else "",
         "has_token": bool(cfg.get("access_token")),
         "webhook_ready": bool(cfg.get("webhook_public_key")),
         "today_api_calls": api_usage["count"],
@@ -310,9 +385,14 @@ def poll_status(db: Session = Depends(get_db)):
 @router.post("/poll/set")
 def poll_set(
     body: PollSetIn,
+    sheet_id: Optional[int] = Query(None),
+    user: User = Depends(require_superadmin),
     db: Session = Depends(get_db),
 ):
-    cfg = tcfg.get_cfg(db)
+    resolved_id = resolve_authorized_screen_id(db, user, sheet_id)
+    if resolved_id is None:
+        raise HTTPException(404, "请先创建大屏")
+    cfg = tcfg.get_cfg(db, screen_id=resolved_id)
     old_book_id = cfg.get("book_id") or cfg.get("default_book_id")
     if body.enabled is not None:
         cfg["poll_enabled"] = body.enabled
@@ -330,16 +410,21 @@ def poll_set(
         cfg["poll_start_hour"] = max(0, min(23, int(body.start_hour)))
     if body.end_hour is not None:
         cfg["poll_end_hour"] = max(0, min(24, int(body.end_hour)))
-    tcfg.save_cfg(db, cfg)
+    tcfg.save_cfg(db, cfg, screen_id=resolved_id)
     if body.book_id is not None and body.book_id != old_book_id:
-        tcfg.clear_poll_state(db)
+        tcfg.clear_poll_state(db, screen_id=resolved_id)
     poller.trigger_now()
     return {"ok": True}
 
 
 @router.post("/poll/trigger")
 async def poll_trigger(
+    sheet_id: Optional[int] = Query(None),
+    user: User = Depends(require_superadmin),
     db: Session = Depends(get_db),
 ):
-    result = await poller.run_once("manual")
+    resolved_id = resolve_authorized_screen_id(db, user, sheet_id)
+    if resolved_id is None:
+        raise HTTPException(404, "请先创建大屏")
+    result = await poller.run_once("manual", screen_id=resolved_id)
     return {"ok": True, "result": result}
