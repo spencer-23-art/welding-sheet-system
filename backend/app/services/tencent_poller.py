@@ -133,16 +133,16 @@ def _full_sync(
 ) -> tuple[dict, dict]:
     """Read the whole sheet once and create the durable append cursor."""
     values = client.fetch_sheet_values(book_id, sheet_id, source_cursor=source_cursor)
-    result = td.sync_document(db, doc, values, full_snapshot=True)
-    sheet_title = td.first_cell_text(values)
-    if sheet_title:
-        tc.update_cfg(db, {"sheet_title": sheet_title}, screen_id=doc.id)
     cursor = client.build_incremental_cursor(
         book_id,
         values,
         sheet_id,
         source_cursor=source_cursor,
     )
+    result = td.sync_document(db, doc, values, full_snapshot=True)
+    sheet_title = td.first_cell_text(values)
+    if sheet_title:
+        tc.update_cfg(db, {"sheet_title": sheet_title}, screen_id=doc.id)
     result.update(
         {
             "mode": "full",

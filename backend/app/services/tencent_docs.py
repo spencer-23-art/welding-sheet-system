@@ -427,18 +427,29 @@ class TencentDocsClient:
 
     @staticmethod
     def _check_ret(body: dict, action: str) -> None:
-        ret = body.get("ret")
-        if ret in (0, None):
+        status_code = body.get("ret")
+        if status_code is None:
+            status_code = body.get("code")
+        if status_code is None:
+            status_code = body.get("errcode")
+        if status_code in (0, None, "0"):
             return
-        message = body.get("msg") or "未知错误"
+        message = body.get("msg") or body.get("message") or "未知错误"
         hints = {
             10202: "请确认传入的是 file ID，而不是分享链接中的 D... ID。",
             10302: "Client-Id 与 Access-Token 不匹配。",
             10303: "Open-Id 与 Access-Token 不匹配。",
             10313: "Access-Token 为空。",
             37019: "Access-Token 无效或已过期。",
+            400006: "Access-Token 无效或已过期，请在设置中更新腾讯文档 Access-Token。",
         }
-        raise RuntimeError(f"{action}失败(ret={ret}, msg={message})。{hints.get(ret, '')}")
+        try:
+            hint_key = int(status_code)
+        except (TypeError, ValueError):
+            hint_key = status_code
+        raise RuntimeError(
+            f"{action}失败(ret={status_code}, msg={message})。{hints.get(hint_key, '')}"
+        )
 
     def _get_json(self, url: str, action: str, *, params: Optional[dict] = None) -> dict:
         # Count every outbound request attempt, including Tencent errors and
@@ -866,7 +877,22 @@ class TencentDocsClient:
         selected_sheet_id = sheet_id or cursor.get("sheet_id")
         try:
             sheet = self._select_sheet(file_id, selected_sheet_id)
-        except RuntimeError:
+        except RuntimeError as exc:
+            msg = str(exc)
+            if any(
+                marker in msg
+                for marker in (
+                    "37019",
+                    "400006",
+                    "10302",
+                    "10303",
+                    "10313",
+                    "Access-Token",
+                    "Authentication",
+                    "网络请求失败",
+                )
+            ):
+                raise
             return [], cursor, {"requires_full": True, "reason": "sheet_changed"}
 
         actual_sheet_id = self._sheet_id(sheet)
