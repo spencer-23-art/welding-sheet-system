@@ -31,6 +31,10 @@ class ScreenRename(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
 
 
+class ScreenOrderUpdate(BaseModel):
+    screen_ids: list[int] = Field(..., min_length=1)
+
+
 def _serialize_screen(db: Session, doc: Document) -> dict:
     cfg = tcfg.get_cfg(db, screen_id=doc.id)
     record_count = (
@@ -104,7 +108,36 @@ def create_screen(
         },
         screen_id=doc.id,
     )
+    existing_order = tcfg.get_screen_order(db)
+    if existing_order and doc.id not in existing_order:
+        existing_order.append(doc.id)
+        tcfg.save_screen_order(db, existing_order)
     return _serialize_screen(db, doc)
+
+
+@router.put("/order")
+def update_screen_order(
+    payload: ScreenOrderUpdate,
+    _: User = Depends(require_superadmin),
+    db: Session = Depends(get_db),
+):
+    active_docs = list_active_screen_docs(db)
+    active_ids = [doc.id for doc in active_docs]
+    active_set = set(active_ids)
+
+    normalized: list[int] = []
+    seen: set[int] = set()
+    for raw_id in payload.screen_ids:
+        if raw_id in active_set and raw_id not in seen:
+            seen.add(raw_id)
+            normalized.append(raw_id)
+    for sid in active_ids:
+        if sid not in seen:
+            seen.add(sid)
+            normalized.append(sid)
+
+    tcfg.save_screen_order(db, normalized)
+    return [_serialize_screen(db, doc) for doc in list_active_screen_docs(db)]
 
 
 @router.patch("/{screen_id}")
@@ -165,5 +198,8 @@ def delete_screen(
 
     db.commit()
     tcfg.delete_screen_config(db, screen_id)
+    existing_order = tcfg.get_screen_order(db)
+    if screen_id in existing_order:
+        tcfg.save_screen_order(db, [sid for sid in existing_order if sid != screen_id])
     ds.notify_changed({"document_id": screen_id, "pipelines_changed": True})
     return {"ok": True, "deleted_id": screen_id}

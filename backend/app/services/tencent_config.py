@@ -18,6 +18,7 @@ from app.models.system import SystemConfig
 CONFIG_KEY = "tencent_docs"
 POLL_STATE_KEY = "tencent_poll_state"
 API_USAGE_KEY = "tencent_api_usage"
+SCREEN_ORDER_KEY = "screen_order"
 # China Standard Time is a fixed UTC+8 offset.  Keeping the business day here
 # makes the counter independent of the server/container time zone.
 CHINA_TIMEZONE = timezone(timedelta(hours=8), "Asia/Shanghai")
@@ -190,6 +191,49 @@ def delete_screen_config(db, screen_id: int) -> None:
     keys = [_cfg_key(screen_id), _poll_key(screen_id)]
     db.query(SystemConfig).filter(SystemConfig.key.in_(keys)).delete(synchronize_session=False)
     db.commit()
+
+
+def get_screen_order(db) -> list[int]:
+    row = db.query(SystemConfig).filter_by(key=SCREEN_ORDER_KEY).first()
+    if not row or not row.value:
+        return []
+    try:
+        raw = json.loads(row.value)
+        if not isinstance(raw, list):
+            return []
+        result: list[int] = []
+        seen: set[int] = set()
+        for item in raw:
+            try:
+                sid = int(item)
+            except (TypeError, ValueError):
+                continue
+            if sid not in seen:
+                seen.add(sid)
+                result.append(sid)
+        return result
+    except Exception:
+        return []
+
+
+def save_screen_order(db, screen_ids: list[int]) -> list[int]:
+    normalized: list[int] = []
+    seen: set[int] = set()
+    for item in screen_ids:
+        try:
+            sid = int(item)
+        except (TypeError, ValueError):
+            continue
+        if sid not in seen:
+            seen.add(sid)
+            normalized.append(sid)
+    row = db.query(SystemConfig).filter_by(key=SCREEN_ORDER_KEY).first()
+    if row is None:
+        row = SystemConfig(key=SCREEN_ORDER_KEY, value="")
+        db.add(row)
+    row.value = json.dumps(normalized, ensure_ascii=False)
+    db.commit()
+    return normalized
 
 
 def _china_day(now: datetime | None = None) -> str:

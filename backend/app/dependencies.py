@@ -100,12 +100,19 @@ def require_permissions(*codenames: str):
 
 
 def list_active_screen_docs(db: Session) -> list[Document]:
-    return (
+    from app.services import tencent_config as tcfg
+
+    docs = (
         db.query(Document)
         .filter(Document.doc_type == "welding_db", Document.is_deleted.is_(False))
         .order_by(Document.id.asc())
         .all()
     )
+    order = tcfg.get_screen_order(db)
+    if not order:
+        return docs
+    rank = {sid: idx for idx, sid in enumerate(order)}
+    return sorted(docs, key=lambda doc: (rank.get(doc.id, len(rank)), doc.id))
 
 
 def get_allowed_screen_ids(db: Session, user: User) -> set[int]:
@@ -133,6 +140,9 @@ def resolve_authorized_screen_id(
             raise HTTPException(status_code=403, detail="无权访问该大屏")
         return sheet_id
     if allowed:
+        for doc in list_active_screen_docs(db):
+            if doc.id in allowed:
+                return doc.id
         return min(allowed)
     if is_superadmin(user):
         return None

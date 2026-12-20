@@ -28,9 +28,6 @@
   if (urlScreen && /^\d+$/.test(urlScreen)) {
     activeScreenId = urlScreen
     localStorage.setItem(SCREEN_KEY, activeScreenId)
-  } else {
-    const saved = localStorage.getItem(SCREEN_KEY) || ''
-    if (/^\d+$/.test(saved)) activeScreenId = saved
   }
 
   const SCREEN_SCOPED_PREFIXES = [
@@ -496,6 +493,28 @@
         padding: 0 4px;
         letter-spacing: 0.6px;
       }
+      .drawer-order-toast {
+        padding: 6px 10px;
+        border-radius: 5px;
+        font-size: 11px;
+        line-height: 1.4;
+        background: rgba(16, 185, 129, 0.14);
+        border: 1px solid rgba(16, 185, 129, 0.42);
+        color: #6ee7b7;
+      }
+      .drawer-order-toast.is-error {
+        background: rgba(255, 59, 48, 0.14);
+        border-color: rgba(255, 92, 108, 0.45);
+        color: #ffb3ba;
+      }
+      .drawer-order-toast[hidden] {
+        display: none !important;
+      }
+      .drawer-screen-list {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
       .screen-card {
         position: relative;
         overflow: hidden;
@@ -507,7 +526,10 @@
         user-select: none;
         -webkit-user-select: none;
         touch-action: manipulation;
-        transition: border-color 0.18s, background 0.18s, transform 0.12s;
+        transition: border-color 0.18s, background 0.18s, transform 0.12s, box-shadow 0.18s;
+        display: flex;
+        align-items: center;
+        gap: 10px;
       }
       .screen-card:hover {
         border-color: rgba(0, 242, 254, 0.55);
@@ -517,6 +539,43 @@
         border-color: #00f2fe;
         background: linear-gradient(120deg, rgba(0, 242, 254, 0.18), rgba(14, 52, 102, 0.85));
         box-shadow: inset 3px 0 0 #00f2fe, 0 0 14px rgba(0, 242, 254, 0.16);
+      }
+      .screen-card.is-dragging {
+        opacity: 0.92;
+        border-color: #fbbf24;
+        background: rgba(16, 46, 92, 0.96);
+        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55), 0 0 16px rgba(251, 191, 36, 0.28);
+        transform: scale(1.015);
+        z-index: 20;
+        cursor: grabbing;
+      }
+      .screen-drag-handle {
+        flex-shrink: 0;
+        width: 18px;
+        height: 30px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        color: #64748b;
+        cursor: grab;
+        touch-action: none;
+        border-radius: 4px;
+        transition: color 0.16s, background 0.16s;
+      }
+      .screen-drag-handle:hover {
+        color: #00f2fe;
+        background: rgba(0, 242, 254, 0.1);
+      }
+      .screen-drag-handle:active {
+        cursor: grabbing;
+      }
+      .screen-drag-handle svg {
+        width: 14px;
+        height: 14px;
+      }
+      .screen-card-content {
+        flex: 1;
+        min-width: 0;
       }
       .screen-card-top {
         display: flex;
@@ -532,6 +591,22 @@
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
+        min-width: 0;
+      }
+      .screen-card-badges {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        flex-shrink: 0;
+      }
+      .screen-card-home-dot {
+        font-size: 10px;
+        padding: 1px 6px;
+        border-radius: 999px;
+        background: rgba(251, 191, 36, 0.18);
+        color: #fbbf24;
+        border: 1px solid rgba(251, 191, 36, 0.52);
+        flex-shrink: 0;
       }
       .screen-card-active-dot {
         font-size: 10px;
@@ -1183,25 +1258,85 @@
     })
   }
 
+  let orderToastTimer = 0
+  let orderToastState = { text: '', isError: false }
+
+  function showOrderToast(text, isError = false) {
+    orderToastState = { text, isError }
+    const el = drawerEl?.querySelector('[data-drawer-order-toast]')
+    if (el) {
+      el.textContent = text
+      el.classList.toggle('is-error', Boolean(isError))
+      el.hidden = !text
+    }
+    if (orderToastTimer) window.clearTimeout(orderToastTimer)
+    if (text) {
+      orderToastTimer = window.setTimeout(() => {
+        orderToastTimer = 0
+        orderToastState = { text: '', isError: false }
+        const toast = drawerEl?.querySelector('[data-drawer-order-toast]')
+        if (toast) toast.hidden = true
+      }, 2500)
+    }
+  }
+
+  function syncHomeBadgesInList(listEl) {
+    if (!listEl) return
+    const cards = listEl.querySelectorAll('[data-screen-card]')
+    cards.forEach((card, index) => {
+      const badges = card.querySelector('.screen-card-badges')
+      if (!badges) return
+      const existing = badges.querySelector('.screen-card-home-dot')
+      if (index === 0) {
+        if (!existing) {
+          const homeBadge = document.createElement('span')
+          homeBadge.className = 'screen-card-home-dot'
+          homeBadge.textContent = '首页'
+          badges.insertBefore(homeBadge, badges.firstChild)
+        }
+      } else if (existing) {
+        existing.remove()
+      }
+    })
+  }
+
   function renderDrawerContent() {
     const drawer = ensureDrawer()
     const admin = isSuperadmin()
     const username = shellState.user?.username || ''
 
+    const handleSvg =
+      '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">' +
+      '<circle cx="5" cy="3.5" r="1.3"></circle><circle cx="11" cy="3.5" r="1.3"></circle>' +
+      '<circle cx="5" cy="8" r="1.3"></circle><circle cx="11" cy="8" r="1.3"></circle>' +
+      '<circle cx="5" cy="12.5" r="1.3"></circle><circle cx="11" cy="12.5" r="1.3"></circle>' +
+      '</svg>'
+
     const cardsHtml = shellState.screens
-      .map((s) => {
+      .map((s, idx) => {
         const isActive = String(s.id) === String(activeScreenId)
+        const isHome = idx === 0
         const isBlank = !s.book_id && !s.record_count
         const metaText = isBlank
           ? '空白大屏 · 待配置 API'
           : `${s.has_token ? '已配置 API' : '未配置令牌'} · ${s.record_count} 道焊口`
         return `
           <div class="screen-card ${isActive ? 'is-active' : ''}" data-screen-card="${s.id}">
-            <div class="screen-card-top">
-              <div class="screen-card-name" title="${escapeHtml(s.name)}">${escapeHtml(s.name)}</div>
-              ${isActive ? '<span class="screen-card-active-dot">当前</span>' : ''}
+            ${
+              admin
+                ? `<div class="screen-drag-handle" data-drag-handle title="拖拽调整顺序（最上方为首页）">${handleSvg}</div>`
+                : ''
+            }
+            <div class="screen-card-content">
+              <div class="screen-card-top">
+                <div class="screen-card-name" title="${escapeHtml(s.name)}">${escapeHtml(s.name)}</div>
+                <div class="screen-card-badges">
+                  ${isHome ? '<span class="screen-card-home-dot">首页</span>' : ''}
+                  ${isActive ? '<span class="screen-card-active-dot">当前</span>' : ''}
+                </div>
+              </div>
+              <div class="screen-card-meta ${isBlank ? 'is-blank' : ''}">${escapeHtml(metaText)}</div>
             </div>
-            <div class="screen-card-meta ${isBlank ? 'is-blank' : ''}">${escapeHtml(metaText)}</div>
             <div class="screen-card-press-bar"></div>
           </div>
         `
@@ -1227,8 +1362,11 @@
       </div>
       <div class="drawer-body">
         <div class="drawer-section-label">可访问大屏（${shellState.screens.length}）</div>
-        ${cardsHtml || '<div class="drawer-hint">暂无大屏</div>'}
-        ${admin ? '<div class="drawer-hint">单击切换大屏 · 长按卡片删除大屏</div>' : ''}
+        <div class="drawer-order-toast ${orderToastState.isError ? 'is-error' : ''}" data-drawer-order-toast ${orderToastState.text ? '' : 'hidden'}>${escapeHtml(orderToastState.text)}</div>
+        <div class="drawer-screen-list" data-drawer-screen-list>
+          ${cardsHtml || '<div class="drawer-hint">暂无大屏</div>'}
+        </div>
+        ${admin ? '<div class="drawer-hint">单击切换 · 拖拽排序（顶部为首页）· 长按删除</div>' : ''}
       </div>
       ${
         admin
@@ -1246,6 +1384,7 @@
     drawer.querySelector('[data-drawer-logout]')?.addEventListener('click', logout)
     drawer.querySelector('[data-drawer-add]')?.addEventListener('click', openCreateScreenModal)
 
+    const listEl = drawer.querySelector('[data-drawer-screen-list]')
     drawer.querySelectorAll('[data-screen-card]').forEach((card) => {
       const sid = Number(card.getAttribute('data-screen-card'))
       const screenObj = shellState.screens.find((s) => s.id === sid)
@@ -1253,6 +1392,12 @@
 
       let pressTimer = 0
       let suppressClick = false
+      let dragging = false
+      let startedOnHandle = false
+      let startX = 0
+      let startY = 0
+      let pointerId = null
+      let originalIds = []
 
       const cancelPress = () => {
         if (pressTimer) {
@@ -1262,27 +1407,152 @@
         card.classList.remove('is-pressing')
       }
 
+      const cleanupPointerListeners = () => {
+        window.removeEventListener('pointermove', onPointerMove)
+        window.removeEventListener('pointerup', onPointerUp)
+        window.removeEventListener('pointercancel', onPointerUp)
+      }
+
+      const repositionCard = (clientY) => {
+        if (!listEl) return
+        const siblings = Array.from(listEl.querySelectorAll('[data-screen-card]')).filter(
+          (el) => el !== card,
+        )
+        let inserted = false
+        for (const sib of siblings) {
+          const rect = sib.getBoundingClientRect()
+          if (clientY < rect.top + rect.height / 2) {
+            if (sib.previousElementSibling !== card) {
+              listEl.insertBefore(card, sib)
+            }
+            inserted = true
+            break
+          }
+        }
+        if (!inserted && listEl.lastElementChild !== card) {
+          listEl.appendChild(card)
+        }
+        syncHomeBadgesInList(listEl)
+      }
+
+      const beginDrag = () => {
+        if (dragging) return
+        dragging = true
+        suppressClick = true
+        cancelPress()
+        originalIds = shellState.screens.map((s) => Number(s.id))
+        card.classList.add('is-dragging')
+      }
+
+      const onPointerMove = (e) => {
+        if (pointerId !== null && e.pointerId !== pointerId) return
+        const dx = Math.abs(e.clientX - startX)
+        const dy = Math.abs(e.clientY - startY)
+        if (!dragging) {
+          if (startedOnHandle && (dx > 3 || dy > 3)) {
+            beginDrag()
+          } else if (!startedOnHandle && dy > 10 && dy >= dx) {
+            beginDrag()
+          } else {
+            return
+          }
+        }
+        e.preventDefault()
+        repositionCard(e.clientY)
+      }
+
+      const onPointerUp = async (e) => {
+        if (pointerId !== null && e.pointerId !== pointerId) return
+        cleanupPointerListeners()
+        cancelPress()
+        pointerId = null
+
+        if (!dragging) return
+        dragging = false
+        card.classList.remove('is-dragging')
+        window.setTimeout(() => {
+          suppressClick = false
+        }, 50)
+
+        if (!listEl) return
+        const newIds = Array.from(listEl.querySelectorAll('[data-screen-card]'))
+          .map((el) => Number(el.getAttribute('data-screen-card')))
+          .filter((n) => Number.isFinite(n))
+
+        const changed =
+          newIds.length === originalIds.length &&
+          newIds.some((id, idx) => id !== originalIds[idx])
+        if (!changed) return
+
+        const prevScreens = shellState.screens.slice()
+        const screenMap = new Map(prevScreens.map((s) => [Number(s.id), s]))
+        shellState.screens = newIds.map((id) => screenMap.get(id)).filter(Boolean)
+        renderDrawerContent()
+
+        try {
+          const res = await fetch('/api/screens/order', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ screen_ids: newIds }),
+          })
+          const data = await res.json().catch(() => null)
+          if (!res.ok) {
+            shellState.screens = prevScreens
+            renderDrawerContent()
+            showOrderToast(data?.detail || '保存排序失败，已恢复原顺序', true)
+            return
+          }
+          if (Array.isArray(data) && data.length > 0) {
+            shellState.screens = data
+            renderDrawerContent()
+          }
+          const homeName = shellState.screens[0]?.name || ''
+          showOrderToast(`已更新排序 · 当前首页：${homeName}`)
+        } catch {
+          shellState.screens = prevScreens
+          renderDrawerContent()
+          showOrderToast('网络错误，保存排序失败', true)
+        }
+      }
+
       if (admin) {
         const startPress = (e) => {
           if (e.button !== undefined && e.button !== 0) return
+          startedOnHandle = Boolean(e.target.closest?.('[data-drag-handle]'))
+          startX = e.clientX
+          startY = e.clientY
+          pointerId = e.pointerId ?? null
           suppressClick = false
+          dragging = false
           cancelPress()
-          card.classList.add('is-pressing')
-          pressTimer = window.setTimeout(() => {
-            pressTimer = 0
-            suppressClick = true
-            card.classList.remove('is-pressing')
-            openDeleteScreenModal(screenObj)
-          }, LONG_PRESS_MS)
+          cleanupPointerListeners()
+
+          if (startedOnHandle) {
+            e.preventDefault()
+          } else {
+            card.classList.add('is-pressing')
+            pressTimer = window.setTimeout(() => {
+              pressTimer = 0
+              suppressClick = true
+              cleanupPointerListeners()
+              pointerId = null
+              card.classList.remove('is-pressing')
+              openDeleteScreenModal(screenObj)
+            }, LONG_PRESS_MS)
+          }
+
+          window.addEventListener('pointermove', onPointerMove, { passive: false })
+          window.addEventListener('pointerup', onPointerUp)
+          window.addEventListener('pointercancel', onPointerUp)
         }
         card.addEventListener('pointerdown', startPress)
-        card.addEventListener('pointerup', cancelPress)
-        card.addEventListener('pointerleave', cancelPress)
-        card.addEventListener('pointercancel', cancelPress)
         card.addEventListener('contextmenu', (e) => e.preventDefault())
       }
 
-      card.addEventListener('click', () => {
+      card.addEventListener('click', (e) => {
+        if (e.target.closest?.('[data-drag-handle]') && admin) {
+          return
+        }
         if (suppressClick) {
           suppressClick = false
           return
@@ -1805,12 +2075,21 @@
         return
       }
 
-      const valid = shellState.screens.some((s) => String(s.id) === String(activeScreenId))
-      if (!valid) {
-        const fallbackId = String(shellState.screens[0].id)
-        localStorage.setItem(SCREEN_KEY, fallbackId)
-        window.location.replace(`/?screen=${encodeURIComponent(fallbackId)}`)
-        return
+      if (!activeScreenId) {
+        const homeId = String(shellState.screens[0].id)
+        activeScreenId = homeId
+        localStorage.setItem(SCREEN_KEY, homeId)
+        const nextUrl = new URL(window.location.href)
+        nextUrl.searchParams.set('screen', homeId)
+        window.history.replaceState({}, '', nextUrl.toString())
+      } else {
+        const valid = shellState.screens.some((s) => String(s.id) === String(activeScreenId))
+        if (!valid) {
+          const fallbackId = String(shellState.screens[0].id)
+          localStorage.setItem(SCREEN_KEY, fallbackId)
+          window.location.replace(`/?screen=${encodeURIComponent(fallbackId)}`)
+          return
+        }
       }
 
       ensureHeaderControls()

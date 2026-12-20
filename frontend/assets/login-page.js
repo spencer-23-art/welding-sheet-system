@@ -35,8 +35,7 @@
       if (res.ok) {
         const screens = await res.json()
         if (Array.isArray(screens) && screens.length > 0) {
-          const saved = Number(localStorage.getItem(SCREEN_KEY) || 0)
-          const target = screens.find((s) => s.id === saved) || screens[0]
+          const target = screens[0]
           localStorage.setItem(SCREEN_KEY, String(target.id))
           window.location.replace(`/?screen=${encodeURIComponent(target.id)}`)
           return
